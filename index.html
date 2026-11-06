@@ -135,7 +135,7 @@ button:disabled{opacity:.4}
     soundOn = !soundOn;
     try { localStorage.setItem("wt:sound", soundOn ? "on" : "off"); } catch (x) {}
     document.querySelectorAll("#spk").forEach(x => { x.textContent = soundOn ? "🔊" : "🔇"; x.setAttribute("aria-label", "Sound " + (soundOn ? "on" : "off")); });
-    if (soundOn) { unlockAudio(); sound("blip"); }
+    if (soundOn) { unlockAudio(); sound("blip"); } else { dropAudio(); updateSoundHint(); }
   });
 
   // ---- State (initialized after the helpers below)
@@ -148,14 +148,20 @@ button:disabled{opacity:.4}
   // iOS suspends a page's audio when he switches apps, and on return the context can sit in
   // "suspended" or "interrupted" where resume() does nothing. The reliable cure is a brand-new
   // context, and iOS only lets one start from a tap. So every tap checks the engine and, if it is
-  // not running, replaces it on the spot. The "playback" audio session (Safari 17+) lets the
-  // beeps play with the mute switch on.
+  // not running, replaces it on the spot. The "ambient" audio session (Safari 17+) mixes the
+  // beeps over a podcast instead of pausing it (his call, 2026-11-06); the price is that the
+  // ring/silent switch silences them. With the speaker off the page never opens audio at all,
+  // so it can't take the sound from another app.
+  function setSession() { try { if (navigator.audioSession) navigator.audioSession.type = "ambient"; } catch (e) {} }
+  setSession();
+  function dropAudio() { try { if (ctx && ctx.state !== "closed") ctx.close(); } catch (e) {} ctx = null; out = null; }
   function freshContext() {
     try { if (ctx && ctx.state !== "closed") ctx.close(); } catch (e) {}
     ctx = new AC(); out = null;
   }
   function unlockAudio() {
-    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
+    if (!soundOn) return;
+    setSession();
     try {
       if (!ctx || ctx.state !== "running") freshContext();
       if (ctx.state !== "running") ctx.resume();
@@ -177,7 +183,7 @@ button:disabled{opacity:.4}
   }
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
-    try { if (ctx && ctx.state !== "running") ctx.resume(); } catch (e) {}
+    if (soundOn) { try { if (ctx && ctx.state !== "running") ctx.resume(); } catch (e) {} }
     setTimeout(updateSoundHint, 400);
   });
   // Interval-timer style tones: a rounded sine body plus a soft octave-up overtone, a fast
