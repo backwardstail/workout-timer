@@ -481,8 +481,8 @@ button:disabled{opacity:.4}
   // sets go out as planned (his rule: no feedback means done as written).
   const loggable = s => s && !s.timed && !/warm/i.test(s.block || "") && !/\b(ramp|warm)/i.test(s.name || "");
   function planned(k) {
-    const d = steps[k].detail || "", w = loadOf(d), r = /^\s*(\d+)/.exec(d);
-    return { w: w || 0, bw: w == null, r: r ? +r[1] : 0, rir: null, edited: false };
+    const d = steps[k].detail || "", L = loadInfo(d), r = /^\s*(\d+)/.exec(d);
+    return { w: L.w, bw: L.bw, r: r ? +r[1] : 0, rir: null, edited: false };
   }
   const setOf = k => st.sets[k] || planned(k);
   const wStep = w => (w < 30 ? 2.5 : 5);
@@ -525,8 +525,23 @@ button:disabled{opacity:.4}
     return [`Timer log ${plan.d} ${plan.t}: ${fmt(total)} (planned ${fmt(plannedTotal)})${edited ? "" : ", all sets as planned"}`,
       ...lines.map(l => `${l.name}: ${l.sets.join(", ")}`), "End of log"].join("\n");
   }
-  // The first number after "@" in a detail, as the working load ("5 @ 145 lb" -> 145).
-  function loadOf(detail) { const m = /@\s*(?:\d+\s*x\s*)?(\d+(?:\.\d+)?)/i.exec(detail || ""); return m ? +m[1] : null; }
+  // The load after "@" in a detail (2026-11-06: added weight and "about" loads were read as BW).
+  // "5 @ 145 lb" -> 145; "8 @ 2 x 50 lb DB" -> 50; "12 @ about 40 lb" -> 40; "6 @ +20 lb DB" ->
+  // bodyweight plus 20; "7 @ bodyweight" or "15 @ medium band" -> bodyweight, nothing added.
+  function loadInfo(detail) {
+    const at = /@\s*([^·]*)/.exec(detail || "");
+    if (!at) return { w: 0, bw: true };
+    const t = at[1];
+    if (/^\s*(bodyweight|bw)\b/i.test(t)) {
+      const a = /^\s*(?:bodyweight|bw)\s*\+\s*(\d+(?:\.\d+)?)/i.exec(t);
+      return { w: a ? +a[1] : 0, bw: true };
+    }
+    const m = /(\+\s*)?(\d+(?:\.\d+)?)(?:\s*x\s*(\d+(?:\.\d+)?))?/i.exec(t);
+    if (!m) return { w: 0, bw: true };
+    return { w: +(m[3] || m[2]), bw: !!m[1] };
+  }
+  // The working load as a number, or null for a pure bodyweight set (for the weight-change flag).
+  function loadOf(detail) { const L = loadInfo(detail); return L.bw && !L.w ? null : L.w; }
   // The most recent earlier step of the same move, if any.
   function lastSame(k) {
     const name = moveName(steps[k] && steps[k].name).replace(/,?\s*(top set|back-?off.*|ramp.*)$/i, "").toLowerCase();
