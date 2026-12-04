@@ -53,7 +53,7 @@ button:disabled{opacity:.4}
 .pic{display:inline-block;margin-top:6px;font-size:14px;color:var(--go);text-decoration:none;padding:6px 10px;border:1px solid var(--line);border-radius:999px}
 .big.count{color:var(--over);animation:pulse .9s ease-out}
 @keyframes pulse{0%{transform:scale(1.12)}100%{transform:scale(1)}}
-.tools{display:flex;justify-content:space-between;gap:10px}
+.tools{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .tools button{padding:9px 14px;font-size:14px;font-weight:600;border-radius:999px}
 .tools button.arm{background:var(--over);color:#fff}
 .sheet{position:fixed;inset:0;background:var(--bg);overflow:auto;z-index:10;padding:max(14px,env(safe-area-inset-top)) 16px max(20px,env(safe-area-inset-bottom))}
@@ -308,6 +308,19 @@ button:disabled{opacity:.4}
     window.scrollTo(0, 0);
     render();
   }
+  // Finish (his request, 2026-12-04): straight to the done screen and its Send to coach, without
+  // clicking through the remaining screens. Sets not reached stay pre-filled as planned (no feedback
+  // means done as written); he fixes any that differed on the done screen.
+  function finish() {
+    closeFull();
+    if (st.phase === "work" || st.phase === "rest") record(st.phase, inPhase());
+    if (st.i < steps.length - 1 || st.phase === "work") st.endedAt = st.i;
+    if (!st.pauseAt) st.pauseAt = now();   // freezes the session clock
+    st.phase = "done"; save(); sound("done");
+    try { lock && lock.release(); } catch (e) {}
+    window.scrollTo(0, 0);
+    render();
+  }
   function jump(k) {
     closeFull();
     if (k !== st.i || st.phase !== "work") { st.i = k; st.pauseAt = 0; begin("work"); sound("blip"); }
@@ -383,7 +396,7 @@ button:disabled{opacity:.4}
       <div class="controls">
         <button id="bk">Back</button><button class="primary" id="pr">Next</button><button id="ps">Pause</button>
       </div>
-      <div class="tools"><button id="rs">Reset</button><span style="display:flex;gap:8px"><button id="sh">−15s</button><button id="ex">+15s</button></span><button id="fw">Full workout</button></div>`;
+      <div class="tools"><button id="rs">Reset</button><span style="display:flex;gap:8px"><button id="sh">−15s</button><button id="ex">+15s</button></span><button id="fw">Full workout</button><button id="fin">Finish</button></div>`;
     // Shift the current set or rest by 15 seconds either way. Cutting below zero simply ends it,
     // and the next tick moves on as usual.
     const shift = secs => { if (!st.pauseAt) { st.phaseStart += secs * 1000; st.cued = 0; save(); paint(); } };
@@ -400,6 +413,13 @@ button:disabled{opacity:.4}
     };
     document.getElementById("ps").onclick = togglePause;
     document.getElementById("bk").onclick = back;
+    const fin = document.getElementById("fin");
+    fin.onclick = () => {
+      // Same two-tap guard as Reset: a stray tap mid-set never ends the session.
+      if (fin.dataset.armed) return finish();
+      fin.dataset.armed = "1"; fin.textContent = "Tap again to finish"; fin.className = "arm";
+      setTimeout(() => { if (fin.isConnected) { delete fin.dataset.armed; fin.textContent = "Finish"; fin.className = ""; } }, 3000);
+    };
     paint();
   }
 
@@ -522,7 +542,7 @@ button:disabled{opacity:.4}
       if (cur && cur.name === name) cur.sets.push(set); else { cur = { name, sets: [set] }; lines.push(cur); }
     });
     const edited = Object.values(st.sets).some(x => x.edited);
-    return [`Timer log ${plan.d} ${plan.t}: ${fmt(total)} (planned ${fmt(plannedTotal)})${edited ? "" : ", all sets as planned"}`,
+    return [`Timer log ${plan.d} ${plan.t}: ${fmt(total)} (planned ${fmt(plannedTotal)})${st.endedAt != null ? `, Finish tapped at step ${st.endedAt + 1} of ${steps.length}` : ""}${edited ? "" : ", all sets as planned"}`,
       ...lines.map(l => `${l.name}: ${l.sets.join(", ")}`), "End of log"].join("\n");
   }
   // The load after "@" in a detail (2026-11-06: added weight and "about" loads were read as BW).
