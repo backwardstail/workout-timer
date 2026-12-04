@@ -309,11 +309,12 @@ button:disabled{opacity:.4}
     render();
   }
   // Finish (his request, 2026-12-04): straight to the done screen and its Send to coach, without
-  // clicking through the remaining screens. Sets not reached stay pre-filled as planned (no feedback
-  // means done as written); he fixes any that differed on the done screen.
+  // clicking through the remaining screens. Only sets he actually ran go in the log (his rule,
+  // 2026-12-04): a set not reached, or the one in progress when he tapped Finish, is left out.
   function finish() {
     closeFull();
-    if (st.phase === "work" || st.phase === "rest") record(st.phase, inPhase());
+    if (st.phase === "rest") record("rest", inPhase());
+    else if (st.phase === "work") record("partial", inPhase());   // started, not finished: not a set
     if (st.i < steps.length - 1 || st.phase === "work") st.endedAt = st.i;
     if (!st.pauseAt) st.pauseAt = now();   // freezes the session clock
     st.phase = "done"; save(); sound("done");
@@ -505,6 +506,9 @@ button:disabled{opacity:.4}
     return { w: L.w, bw: L.bw, r: r ? +r[1] : 0, rir: null, edited: false };
   }
   const setOf = k => st.sets[k] || planned(k);
+  // A set counts once he finished its work phase (or logged it by hand). Before a Finish every
+  // step was run, so a session played to the end logs everything as before.
+  const ran = k => st.endedAt == null || st.log.some(l => l.i === k && l.kind === "work") || !!(st.sets[k] && st.sets[k].edited);
   const wStep = w => (w < 30 ? 2.5 : 5);
   const wText = x => x.bw ? (x.w ? "BW+" + x.w : "BW") : String(x.w);
   const baseName = n => moveName(n).replace(/,?\s*(top set|back-?off.*|ramp.*)$/i, "");
@@ -536,7 +540,7 @@ button:disabled{opacity:.4}
     const lines = [];
     let cur = null;
     steps.forEach((s, k) => {
-      if (!loggable(s)) return;
+      if (!loggable(s) || !ran(k)) return;
       const x = setOf(k), name = baseName(s.name);
       const set = `${wText(x)}x${x.r}${x.rir != null ? " @" + x.rir : ""}`;
       if (cur && cur.name === name) cur.sets.push(set); else { cur = { name, sets: [set] }; lines.push(cur); }
@@ -582,13 +586,15 @@ button:disabled{opacity:.4}
     });
     const restPlanned = steps.reduce((a, s) => a + s.rest, 0);
     const restActual = st.log.filter(l => l.kind === "rest").reduce((a, l) => a + l.secs, 0);
-    const logged = steps.map((s, k) => k).filter(k => loggable(steps[k]));
+    const logged = steps.map((s, k) => k).filter(k => loggable(steps[k]) && ran(k));
+    const skipped = steps.filter((s, k) => loggable(s) && !ran(k)).length;
     const mail = plan.r && logged.length;
     app.innerHTML = `
       <header><div><div class="title">Done</div><div class="sub">${esc(plan.t || "")}</div></div>
         <div class="clock"><b>${fmt(total)}</b><div class="sub">planned ${fmt(plannedTotal)}</div></div></header>
       ${logged.length ? `<div class="sub">Your sets, pre-filled from the plan. Fix anything that differed, then send.</div>
         ${logged.map(k => `<div class="logc">${logCard(k)}</div>`).join("")}` : ""}
+      ${skipped ? `<div class="sub">${skipped} set${skipped === 1 ? "" : "s"} not reached before Finish, left out of the log.</div>` : ""}
       ${mail ? `<button class="primary" id="send">Send to coach in Outlook</button><button id="sendm">Send with default mail app</button>` : ""}
       <button ${mail ? "" : 'class="primary"'} id="cp">Copy log</button>
       <div class="list">
