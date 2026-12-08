@@ -51,6 +51,8 @@ button:disabled{opacity:.4}
 .late{color:var(--over)}
 .spk{padding:6px 10px;font-size:20px;line-height:1;border-radius:999px;background:var(--track);flex:none}
 .pic{display:inline-block;margin-top:6px;font-size:14px;color:var(--go);text-decoration:none;padding:6px 10px;border:1px solid var(--line);border-radius:999px}
+select.pic{font:inherit;font-size:14px;background:var(--card);-webkit-appearance:none;appearance:none;margin-left:6px;cursor:pointer}
+.swapped{color:var(--go);font-size:13px;font-weight:600}
 .big.count{color:var(--over);animation:pulse .9s ease-out}
 @keyframes pulse{0%{transform:scale(1.12)}100%{transform:scale(1)}}
 .tools{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
@@ -91,7 +93,9 @@ button:disabled{opacity:.4}
 
   // ---- Payload: everything about the session travels in the URL fragment (never sent to a server).
   // {v, d: date, t: title, m: planned minutes, s: [[block, name, detail, kind(0 reps | 1 timed), seconds, rest], ...],
-  //  r: address the set log is mailed to, rs: that email's subject}. r and rs are optional.
+  //  r: address the set log is mailed to, rs: that email's subject, g: [[alternate move, ...], ...]}.
+  // r, rs, and g are optional. A step's optional 7th field indexes g: the moves that can stand in
+  // for it where he is training (the Swap dropdown, 2026-12-08).
   function decode(hash) {
     try {
       let b = hash.replace(/^#/, "").replace(/-/g, "+").replace(/_/g, "/");
@@ -108,8 +112,9 @@ button:disabled{opacity:.4}
   // exercise gets at least MIN_TRANSITION seconds, even inside a superset; a rep set with no
   // estimate gets DEFAULT_SET_SECONDS. Nothing after the last step.
   const MIN_TRANSITION = 10, DEFAULT_SET_SECONDS = 40;
-  const steps = plan.s.map(([block, name, detail, kind, seconds, rest], k, all) => ({
-    block, name, detail, timed: kind === 1,
+  const steps = plan.s.map(([block, name, detail, kind, seconds, rest, g], k, all) => ({
+    block, name, detail, orig: name, origDetail: detail, timed: kind === 1,
+    alts: (plan.g && g != null && plan.g[g]) || [],
     seconds: Math.max(0, seconds | 0) || (kind === 1 ? 0 : DEFAULT_SET_SECONDS),
     rest: k === all.length - 1 ? 0 : Math.max(MIN_TRANSITION, rest | 0),
   }));
@@ -238,7 +243,7 @@ button:disabled{opacity:.4}
   const elapsed = () => st.sessionStart ? ((st.pauseAt || now()) - st.sessionStart - st.paused) / 1000 : 0;
   const inPhase = () => ((st.pauseAt || now()) - st.phaseStart) / 1000;
   const save = () => { st.updated = now(); store.set(st); };
-  const fresh = () => ({ i: 0, phase: "ready", phaseStart: 0, sessionStart: 0, paused: 0, pauseAt: 0, log: [], sets: {} });
+  const fresh = () => ({ i: 0, phase: "ready", phaseStart: 0, sessionStart: 0, paused: 0, pauseAt: 0, log: [], sets: {}, swaps: {} });
 
   st = fresh();
   {
@@ -249,6 +254,36 @@ button:disabled{opacity:.4}
   }
   // "Chin-ups, set 2 of 3" -> "Chin-ups". Mirrors move_name() in fitplan/render.py.
   const moveName = n => String(n || "").replace(/,?\s*\b(set|round)\s+\d+(\s+of\s+\d+)?\b.*$|\s*\((test|prep)\)|\s+(left|right)\b/gi, "").replace(/^[\s,]+|[\s,]+$/g, "");
+  // ---- Swaps (his request, 2026-12-08): st.swaps maps a step to the move done in its place. The
+  // step keeps its set label and reps @ load; the planned move's descriptor no longer applies.
+  function applySwaps() {
+    const sw = (st && st.swaps) || {};
+    steps.forEach((s, k) => {
+      const a = sw[k], base = baseName(s.orig);
+      s.name = !a ? s.orig : (s.orig.toLowerCase().startsWith(base.toLowerCase()) ? a + s.orig.slice(base.length) : a);
+      s.detail = a ? String(s.origDetail || "").split(" · ")[0] : s.origDetail;
+    });
+  }
+  // Swapping a move swaps it for this set and every later set of the same move.
+  function swapFrom(k, alt) {
+    const base = baseName(steps[k].orig).toLowerCase();
+    st.swaps = st.swaps || {};
+    for (let j = k; j < steps.length; j++) {
+      if (baseName(steps[j].orig).toLowerCase() !== base) continue;
+      if (alt) st.swaps[j] = alt; else delete st.swaps[j];
+    }
+    applySwaps(); save(); sound("blip");
+    const lc = document.getElementById("logc"); if (lc) lc.dataset.k = "";
+    const sel = document.getElementById("swp"); if (sel) sel.dataset.k = "";
+    paint();
+  }
+  function swapOptions(k) {
+    const s = steps[k], cur = st.swaps && st.swaps[k];
+    const opts = [`<option value="">⇄ Swap move</option>`];
+    if (cur) opts.push(`<option value="__orig">Back to ${esc(baseName(s.orig))}</option>`);
+    s.alts.filter(a => a !== cur).forEach(a => opts.push(`<option value="${esc(a)}">${esc(a)}</option>`));
+    return opts.join("");
+  }
   const picturesUrl = n => "https://www.google.com/search?tbm=isch&q=" + encodeURIComponent(moveName(n) + " exercise form");
 
   function begin(phase) { st.phase = phase; st.phaseStart = now(); st.cued = 0; save(); }
@@ -363,6 +398,7 @@ button:disabled{opacity:.4}
 
   // ---- Render
   function render() {
+    applySwaps();
     if (st.phase === "ready") {
       const mins = Math.round(plannedTotal / 60);
       app.innerHTML = `
@@ -388,7 +424,8 @@ button:disabled{opacity:.4}
         <div class="name" id="nm"></div>
         <div class="detail" id="dt"></div>
         <div><span class="chg hidden" id="chg"></span></div>
-        <div><a class="pic" id="pic" target="_blank" rel="noopener">Pictures of this move</a></div>
+        <div><a class="pic" id="pic" target="_blank" rel="noopener">Pictures of this move</a><select class="pic hidden" id="swp" aria-label="Swap move"></select></div>
+        <div class="swapped hidden" id="swd"></div>
         <div class="big" id="big">0:00</div>
         <div class="hint" id="hint"></div>
       </section>
@@ -405,6 +442,13 @@ button:disabled{opacity:.4}
     document.getElementById("sh").onclick = () => shift(-15);
     document.getElementById("pr").onclick = primary;
     document.getElementById("fw").onclick = showFull;
+    const swp = document.getElementById("swp");
+    swp.onchange = () => {
+      const k = +swp.dataset.k, v = swp.value;
+      swp.value = "";
+      if (!v || isNaN(k)) return;
+      swapFrom(k, v === "__orig" ? null : v);
+    };
     const rs = document.getElementById("rs");
     rs.onclick = () => {
       // Two taps within 3 seconds, so a stray tap mid-set never wipes the session.
@@ -463,6 +507,17 @@ button:disabled{opacity:.4}
     const pic = el("pic"), picFor = isRest ? steps[st.i + 1] : s;
     if (picFor) { pic.href = picturesUrl(picFor.name); pic.textContent = isRest ? "Pictures of the next move" : "Pictures of this move"; pic.className = "pic"; }
     else pic.className = "pic hidden";
+    // The Swap dropdown for the move on screen (the next one during a rest). Rebuilt only when that
+    // move changes, so the 200 ms repaint never closes it under his thumb.
+    const swp = el("swp"), swK = show ? (isRest ? st.i + 1 : st.i) : -1, swOn = swK >= 0 && steps[swK].alts.length > 0;
+    if (swp.dataset.k !== (swOn ? String(swK) : "")) {
+      swp.dataset.k = swOn ? String(swK) : "";
+      swp.innerHTML = swOn ? swapOptions(swK) : "";
+      swp.className = swOn ? "pic" : "pic hidden";
+    }
+    const swd = el("swd"), swFrom = swK >= 0 && st.swaps && st.swaps[swK] ? baseName(steps[swK].orig) : "";
+    swd.textContent = swFrom ? "Swapped in for " + swFrom : "";
+    swd.className = swFrom ? "swapped" : "swapped hidden";
 
     const big = el("big");
     if (counting) {
@@ -541,7 +596,7 @@ button:disabled{opacity:.4}
     let cur = null;
     steps.forEach((s, k) => {
       if (!loggable(s) || !ran(k)) return;
-      const x = setOf(k), name = baseName(s.name);
+      const x = setOf(k), name = baseName(s.name) + (st.swaps && st.swaps[k] ? ` (swapped for ${baseName(s.orig)})` : "");
       const set = `${wText(x)}x${x.r}${x.rir != null ? " @" + x.rir : ""}`;
       if (cur && cur.name === name) cur.sets.push(set); else { cur = { name, sets: [set] }; lines.push(cur); }
     });
