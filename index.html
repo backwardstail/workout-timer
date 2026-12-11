@@ -93,7 +93,8 @@ select.pic{font:inherit;font-size:14px;background:var(--card);-webkit-appearance
 
   // ---- Payload: everything about the session travels in the URL fragment (never sent to a server).
   // {v, d: date, t: title, m: planned minutes, s: [[block, name, detail, kind(0 reps | 1 timed), seconds, rest], ...],
-  //  r: address the set log is mailed to, rs: that email's subject, g: [[alternate move, ...], ...]}.
+  //  r: address the set log is mailed to, rs: that email's subject, g: [[alternate move, ...], ...],
+  //  gl: [[alternate's load, ...], ...] parallel to g ('' when unknown)}.
   // r, rs, and g are optional. A step's optional 7th field indexes g: the moves that can stand in
   // for it where he is training (the Swap dropdown, 2026-12-08).
   function decode(hash) {
@@ -115,6 +116,7 @@ select.pic{font:inherit;font-size:14px;background:var(--card);-webkit-appearance
   const steps = plan.s.map(([block, name, detail, kind, seconds, rest, g], k, all) => ({
     block, name, detail, orig: name, origDetail: detail, timed: kind === 1,
     alts: (plan.g && g != null && plan.g[g]) || [],
+    altLoads: (plan.gl && g != null && plan.gl[g]) || [],
     seconds: Math.max(0, seconds | 0) || (kind === 1 ? 0 : DEFAULT_SET_SECONDS),
     rest: k === all.length - 1 ? 0 : Math.max(MIN_TRANSITION, rest | 0),
   }));
@@ -261,8 +263,15 @@ select.pic{font:inherit;font-size:14px;background:var(--card);-webkit-appearance
     steps.forEach((s, k) => {
       const a = sw[k], base = baseName(s.orig);
       s.name = !a ? s.orig : (s.orig.toLowerCase().startsWith(base.toLowerCase()) ? a + s.orig.slice(base.length) : a);
-      s.detail = a ? String(s.origDetail || "").split(" · ")[0] : s.origDetail;
+      s.detail = a ? swapDetail(s, a) : s.origDetail;
     });
+  }
+  // The swapped set keeps its reps and takes the alternate's own load (gl, 2026-12-11):
+  // "10 @ 65 lb" swapped for DB curl reads "10 @ 2 x 30 lb DB"; with no load known, "pick a load".
+  function swapDetail(s, a) {
+    const reps = String(s.origDetail || "").split(" · ")[0].split("@")[0].trim();
+    const load = s.altLoads[s.alts.indexOf(a)] || "pick a load";
+    return reps ? `${reps} @ ${load}` : load;
   }
   // Swapping a move swaps it for this set and every later set of the same move.
   function swapFrom(k, alt) {
